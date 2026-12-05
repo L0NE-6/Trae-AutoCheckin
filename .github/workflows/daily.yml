@@ -2,7 +2,7 @@ name: Trae AutoCheckin Daily
 
 on:
   # 定时签到留给 fork 后自行开启（取消下面两行注释即可）
-  # schedule:
+  schedule:
   #   - cron: '23 16 * * *'  # 北京时间 00:23
   workflow_dispatch:
 
