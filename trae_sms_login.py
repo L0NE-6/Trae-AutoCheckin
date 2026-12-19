@@ -409,7 +409,7 @@ def parse_callback(params):
 
 
 # ══════════════════ AuthCode → Token 兑换 ══════════════════
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_OPENER = urllib.request.build_opener()  # 尊重 http_proxy/https_proxy 环境变量
 
 
 def _post_json(url, headers, payload, timeout=30):

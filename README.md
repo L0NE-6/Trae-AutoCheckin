@@ -372,6 +372,19 @@ python trae_credit_monitor.py   # 查积分
 
 > 🔐 Cache 里只有用 `TRAE_CACHE_KEY` 加密后的状态文件，不要把 `.trae_token_cache.json` 等运行数据提交到仓库。同一个账号不要同时跑青龙和 Actions，否则两边的 refreshToken 会互相失效。
 
+#### 方式四：纯 Python 一站式初始化（无桌面客户端）
+
+不装 Trae 桌面端也能完成“生成设备身份 → 网页/短信登录 → 写回 `TRAE_ACCOUNTS`”：
+
+```bash
+python setup.py            # 自动生成 P-256 密钥对 + device_id，调 trae_sms_login.py，登录后写回 trae_sms_accounts.json
+python run_checkin.py      # 定时入口：读 trae_sms_accounts.json 并执行签到（日志写到 logs/checkin-YYYY-MM-DD.log）
+```
+
+- `setup.py` 只用标准库生成设备身份（不依赖 openssl），已有密钥时自动沿用；登录完成后把 `deviceId/deviceKeyPem/devicePubPem/machineId` 自动补进账号 JSON，后续续期不再需要手动填环境变量
+- `run_checkin.py` 跨平台（Linux cron / Windows 任务计划程序），也兼容系统 `http_proxy` 环境变量
+- 首次登录仍需在浏览器完成 Trae 官网授权（`trae_sms_login.py` 的原有流程）
+
 ---
 ### ❓ 常见问题
 
