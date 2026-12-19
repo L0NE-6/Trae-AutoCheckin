@@ -43,12 +43,17 @@ jobs:
       - name: Decrypt state
         if: ${{ hashFiles('.trae-cache/state.enc') != '' }}
         run: |
-          openssl enc -d -aes-256-cbc -pbkdf2 -salt -pass env:TRAE_CACHE_KEY -in .trae-cache/state.enc -out "$RUNNER_TEMP/trae-state.tar"
-          tar -xf "$RUNNER_TEMP/trae-state.tar" -C .
-          rm -f "$RUNNER_TEMP/trae-state.tar"
+          if openssl enc -d -aes-256-cbc -pbkdf2 -salt -pass env:TRAE_CACHE_KEY -in .trae-cache/state.enc -out "$RUNNER_TEMP/trae-state.tar" 2>/dev/null; then
+            tar -xf "$RUNNER_TEMP/trae-state.tar" -C .
+            rm -f "$RUNNER_TEMP/trae-state.tar"
+          else
+            echo "::warning::缓存解密失败（密钥轮换或缓存损坏），丢弃旧缓存，以全新状态继续。"
+            rm -f .trae-cache/state.enc "$RUNNER_TEMP/trae-state.tar"
+          fi
 
       - name: Run checkin
         env:
+          TRAE_CONFIG: ${{ secrets.TRAE_CONFIG }}
           TRAE_ACCOUNTS: ${{ secrets.TRAE_ACCOUNTS }}
           TRAE_REFRESH_TOKEN: ${{ secrets.TRAE_REFRESH_TOKEN }}
           TRAE_REFRESH_TOKEN_2: ${{ secrets.TRAE_REFRESH_TOKEN_2 }}
