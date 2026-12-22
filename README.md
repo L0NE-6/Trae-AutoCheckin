@@ -17,6 +17,7 @@
 <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8+" />
 <img src="https://img.shields.io/badge/Qinglong-ready-4EAA25?style=for-the-badge" alt="Qinglong" />
 <img src="https://img.shields.io/badge/GitHub%20Actions-supported-2088FF?style=for-the-badge&logo=githubactions&logoColor=white" alt="GitHub Actions" />
+<img src="https://img.shields.io/badge/License-MITNC--1.0-red?style=for-the-badge" alt="License: MITNC-1.0" />
 
 [边界](#policy) · [速览](#overview) · [协议](#protocol) · [凭据](#credentials) · [快速开始](#quickstart) · [青龙](#qinglong) · [Actions](#actions) · [CLI](#cli) · [结果码](#result-codes) · [成功判据](#success) · [测试](#tests) · [目录](#layout) · [版本](#release) · [赞赏](#donate) · [反馈](#feedback)
 
@@ -603,7 +604,7 @@ Trae-AutoCheckin/
 ├── tests/                      # 🧪 离线回归测试（9004/9095、积分包解析）
 ├── assets/donate/              # ☕ 投喂收款码（支付宝 / 微信）
 ├── .gitignore                  # 🚫 运行时缓存与账号文件永不入库
-├── LICENSE                     # 📄 MIT
+├── LICENSE                     # 📄 MITNC-1.0 (MIT + NO CLAUDE)
 └── README.md                   # 📖 本文件
 ```
 
