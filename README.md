@@ -6,13 +6,13 @@
 
 **Trae 每日自动签到与积分监控 · 零依赖 · 多账号 · 企业微信 / PushPlus / Telegram 推送**
 
-> 当前版本：**v1.2.4**（2026-11-24） · 认证方式：refreshToken / accessToken / 设备证明
+> 当前版本：**v1.2.5**（2026-12-27） · 认证方式：refreshToken / accessToken / 设备证明
 
 **[简体中文](README.md)** · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
 9074 冷却 · Token 轮换 · 多账号 · 积分监控 · 配置生成器 · 青龙 · Actions
 
-<img src="https://img.shields.io/badge/Version-v1.2.4-2ea44f?style=for-the-badge&logo=github" alt="Version v1.2.4" />
+<img src="https://img.shields.io/badge/Version-v1.2.5-2ea44f?style=for-the-badge&logo=github" alt="Version v1.2.5" />
 <img src="https://img.shields.io/github/stars/L0NE-6/Trae-AutoCheckin?style=for-the-badge&label=Stars&color=FFC75F&logo=github" alt="Stars" />
 <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8+" />
 <img src="https://img.shields.io/badge/Qinglong-ready-4EAA25?style=for-the-badge" alt="Qinglong" />
@@ -51,7 +51,7 @@
 
 | 维度 | 说明 |
 | :--- | :--- |
-| **做什么** | 多账号 Trae 每日签到、每轮临时设备号、9074 冷却、Token 续期、积分只读监控，以及企业微信 / PushPlus / Telegram 推送。 |
+| **做什么** | 多账号 Trae 每日签到、账号真实设备号、9074 冷却、Token 续期、积分只读监控，以及企业微信 / PushPlus / Telegram 推送。 |
 | **输入** | 推荐 `TRAE_ACCOUNTS`；新版续期还需要设备 ECDSA 密钥与设备号。 |
 | **输出** | 分账号签到结果、积分余额/用量、Token 轮换缓存和可选多渠道推送。 |
 | **部署** | 青龙面板、本地定时任务、GitHub Actions。 |
@@ -69,7 +69,7 @@
 
 | 脚本 | 作用 |
 | :--- | :--- |
-| `trae_checkin.py` | 🎯 多账号每日签到，每轮临时设备号，自动续期 + 推送 |
+| `trae_checkin.py` | 🎯 多账号每日签到，账号真实设备号，自动续期 + 推送 |
 | `trae_credit_monitor.py` | 📊 只读查询积分「已用 / 剩余」，绝不签到 |
 | `trae_sms_login.py` | 🌐 网页 OAuth 登录换 Token（真浏览器走官网，验证码/滑块无忧） |
 | `trae_get_token.py` | 🔑 从 Trae 客户端一键提取 refreshToken / 生成 TRAE_ACCOUNTS（免抓包） |
@@ -121,7 +121,7 @@
                       code=0 成功       code=9074 进入账号冷却
                           │                 │
                           ▼                 ▼
-                      🎉 签到成功       ⏳ 下轮换新临时设备号补签
+                      🎉 签到成功       ⏳ 待重试（9074 冷却，下轮自动补签）
 ```
 
 > ✅ claim 返回 `code=9004` 或 `code=9095` 时，都表示本设备今日已签到，直接记为「已签到」，不会计入失败。
@@ -204,7 +204,7 @@ python trae_get_token.py --export-keys
 | :--- | :--- |
 | `TRAE_DEVICE_KEY_PEM` | 设备 ECDSA 私钥（PEM，换行已写成 `\n`，整行复制即可） |
 | `TRAE_DEVICE_PUB_PEM` | 设备 ECDSA 公钥（同上） |
-| `TRAE_DEVICE_ID` | 登录 / 续期设备证明用的设备号；签到会另用每轮临时 16 位号 |
+| `TRAE_DEVICE_ID` | 登录 / 续期 / 签到共用的设备号（优先用 `realDeviceId` 真实注册设备号） |
 | `TRAE_MACHINE_ID` | 设备 machineId（建议一起填） |
 
 > 💡 同机多账号共用同一套设备密钥（和桌面端行为一致），不用每个账号一份。
@@ -513,7 +513,7 @@ python trae_get_token.py
 | **按 uid 筛选** | `TRAE_ONLY=113185...` | 只跑匹配 uid 的账号 |
 
 > 💡 配合青龙定时 `*/30 * * * *`，加上当日状态文件自动跳过已签账号，
-> 9074 的账号会冷却，下一轮使用新的临时设备号自动补签。
+> 9074 的账号会冷却，下一轮自动补签（复用账号真实设备号）。
 
 ---
 
@@ -564,7 +564,7 @@ python -m py_compile trae_checkin.py trae_credit_monitor.py trae_get_token.py tr
 
 - 🪶 **零依赖** — 只用 Python 标准库，开箱即用
 - 🛡️ **9074 冷却** — 本轮命中后按账号冷却，不反复轰接口
-- 🚀 **一轮全签** — 默认每轮把所有未签账号全签掉，每账号使用独立临时设备号
+- 🚀 **一轮全签** — 默认每轮把所有未签账号全签掉，每账号使用自己的真实设备号
 - 🔐 **Token 缓存** — 复用未过期的 `accessToken`，失效才续期，减少请求
 - ⛓️ **链式续期** — 自动处理 `refreshToken` 轮换并回写，长期不失效
 - 🔁 **产品线回退** — 续期自动在 IDE（Trae CN）/ SOLO（TRAE SOLO CN）两套钥匙间回退，两类客户端提取的 token 都能续
@@ -614,7 +614,7 @@ Trae-AutoCheckin/
 <a id="release"></a>
 ## 📦 版本与发布
 
-当前标签为 `v1.2.4`。发布时同步主脚本、积分监控、登录工具、配置生成器、测试与 README。
+当前标签为 `v1.2.5`。发布时同步主脚本、积分监控、登录工具、配置生成器、测试与 README。
 
 ---
 

@@ -88,8 +88,8 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
   当日去重           已签成功的账号当天不再请求接口，重复触发定时任务不浪费额度
 
 📌 特别说明
-  • 签到接口使用每轮新建的 16 位数字 x-device-id；同一轮的状态、领取、回查必须完全一致。
-  • 每个账号每轮生成独立临时设备号；登录和续期仍使用真实设备证明。
+  • 签到接口使用账号已注册的真实设备号 x-device-id（device_id_for 选出的 acc['deviceId']）；
+    状态、领取、回查必须用同一个号 —— 每轮随机号会被设备检查拒成 9074。
   • refreshToken 是轮换链：每次续期都会产生新值，脚本会写回缓存与账号文件，
     请勿在多处同时使用同一账号，否则会互相使对方 token 失效。
   • 只有"refreshToken 也续期失败"才算硬失败；限流等软失败会照常推送结果。
@@ -1386,7 +1386,10 @@ def checkin_account(acc, cache):
             return result
 
     acc['deviceId'] = device_id_for(acc, acc.get('deviceId', ''))
-    checkin_device_id = fresh_checkin_device_id()
+    # 与官方客户端 / dsh-connect-plus 插件一致：status / claim / 回查复用账号已注册的
+    # 真实设备号（device_id_for 已按 _realDid > 手动 deviceId > 持久化 > 稳定兜底 选好）。
+    # 每轮随机设备号会被上游设备检查拒成 9074（见 #8 / #20）。
+    checkin_device_id = acc['deviceId']
     print('📱 [签到设备号] %s: %s' % (name, checkin_device_id))
     log_head('📡 %s 签到状态查询' % name)
 

@@ -170,7 +170,9 @@ class TraeRewardCreditsTests(unittest.TestCase):
         self.assertEqual("{}", post.call_args.args[2])
         self.assertEqual("1234567890123456", post.call_args.args[1]["x-device-id"])
 
-    def test_checkin_reuses_one_temporary_device_without_replacing_login_device(self):
+    def test_checkin_reuses_account_real_device_without_replacing_login_device(self):
+        # #20：签到必须复用账号已注册的真实设备号（status / claim / 回查同一个号），
+        # 不能每轮随机生成 16 位号 —— 随机号会被上游设备检查拒成 9074。
         account = {
             "accessToken": "token",
             "deviceId": "login-device",
@@ -178,7 +180,6 @@ class TraeRewardCreditsTests(unittest.TestCase):
             "name": "tester",
         }
         with patch.object(CHECKIN, "device_id_for", return_value="login-device"), \
-                patch.object(CHECKIN, "fresh_checkin_device_id", return_value="1234567890123456"), \
                 patch.object(
                     CHECKIN,
                     "status_of",
@@ -197,10 +198,10 @@ class TraeRewardCreditsTests(unittest.TestCase):
         self.assertEqual("签到成功", result["status"])
         self.assertEqual("login-device", account["deviceId"])
         self.assertEqual(
-            [("token", "1234567890123456"), ("token", "1234567890123456")],
+            [("token", "login-device"), ("token", "login-device")],
             [call.args for call in status.call_args_list],
         )
-        claim.assert_called_once_with(account, {}, "1234567890123456")
+        claim.assert_called_once_with(account, {}, "login-device")
 
     def test_report_uses_selected_reward_value(self):
         account = {
