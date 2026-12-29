@@ -38,9 +38,11 @@ class TraeAlreadyCheckedInTests(unittest.TestCase):
         self.assertIsNone(points)
         self.assertEqual(1, claim.call_count)
 
-    def test_claim_with_retry_treats_9095_as_already(self):
+    def test_claim_with_retry_reports_9095_without_retrying(self):
+        # 9095 是「本设备今日已签到」（一台设备一天只能签一个账号），
+        # claim_with_retry 本身不重试，交给 checkin_account 换同源衍生号重试一次。
         with patch.object(
-            CHECKIN, "claim", return_value=(200, 9095, "already checked in", None)
+            CHECKIN, "claim", return_value=(200, 9095, "device already checked in", None)
         ) as claim:
             ok, code, msg, points = CHECKIN.claim_with_retry(
                 {"accessToken": "token", "deviceId": "device", "refreshToken": "refresh"},
@@ -78,17 +80,129 @@ class TraeAlreadyCheckedInTests(unittest.TestCase):
         self.assertEqual("☑️", result["icon"])
         self.assertIn("9004", result["detail"])
 
-    def test_checkin_account_reports_9095_as_signed(self):
-        account = {"accessToken": "token", "deviceId": "device", "name": "tester"}
-        with patch.object(CHECKIN, "device_id_for", return_value="device"), \
-                patch.object(CHECKIN, "status_of", return_value=(False, 0, True, 0, "{}")), \
-                patch.object(CHECKIN, "claim_with_retry", return_value=(False, 9095, "already", None)), \
-                patch.object(CHECKIN, "credits_summary", return_value=250):
+    def test_checkin_account_retries_once_with_derived_device_on_9095(self):
+        account = {"accessToken": "token", "deviceId": "1111222233334444", "name": "tester"}
+        derived = "1111222233335678"
+        with patch.object(CHECKIN, "device_id_for", return_value="1111222233334444"), \
+                patch.object(
+                    CHECKIN, "rederive_checkin_device_id", return_value=derived
+                ) as rederive, \
+                patch.object(
+                    CHECKIN,
+                    "status_of",
+                    side_effect=[
+                        (False, 0, True, 0, "{}"),
+                        (True, 10, True, 0, "{}"),
+                    ],
+                ) as status, \
+                patch.object(
+                    CHECKIN,
+                    "claim_with_retry",
+                    side_effect=[
+                        (False, 9095, "device already", None),
+                        (True, 0, "ok", 10),
+                    ],
+                ) as claim, \
+                patch.object(CHECKIN, "credits_summary", return_value=10):
             with redirect_stdout(io.StringIO()):
                 result = CHECKIN.checkin_account(account, {})
-        self.assertEqual("已签到", result["status"])
-        self.assertEqual("☑️", result["icon"])
+
+        self.assertEqual("签到成功", result["status"])
+        self.assertEqual("1111222233334444", account["deviceId"])
+        rederive.assert_called_once_with(account, "1111222233334444")
+        self.assertEqual(
+            ["1111222233334444", derived],
+            [call.args[2] for call in claim.call_args_list],
+        )
+        self.assertEqual(("token", derived), status.call_args_list[1].args)
+
+    def test_checkin_account_reports_9095_as_pending_when_retry_conflicts(self):
+        account = {"accessToken": "token", "deviceId": "1111222233334444", "name": "tester"}
+        with patch.object(CHECKIN, "device_id_for", return_value="1111222233334444"), \
+                patch.object(
+                    CHECKIN, "rederive_checkin_device_id", return_value="1111222233335678"
+                ), \
+                patch.object(CHECKIN, "status_of", return_value=(False, 0, True, 0, "{}")), \
+                patch.object(
+                    CHECKIN,
+                    "claim_with_retry",
+                    side_effect=[
+                        (False, 9095, "device already", None),
+                        (False, 9095, "device already", None),
+                    ],
+                ) as claim, \
+                patch.object(CHECKIN, "credits_summary", return_value=10):
+            with redirect_stdout(io.StringIO()):
+                result = CHECKIN.checkin_account(account, {})
+
+        self.assertEqual("待重试", result["status"])
+        self.assertEqual("⏳", result["icon"])
         self.assertIn("9095", result["detail"])
+        self.assertEqual(2, claim.call_count)
+
+    def test_checkin_account_uses_planned_device_id(self):
+        account = {"accessToken": "token", "deviceId": "1111222233334444", "name": "tester"}
+        planned = "1111222233335678"
+        with patch.object(CHECKIN, "device_id_for", return_value="1111222233334444"), \
+                patch.object(
+                    CHECKIN, "status_of", return_value=(True, 75, True, 0, "{}")
+                ) as status, \
+                patch.object(CHECKIN, "credits_summary", return_value=None):
+            with redirect_stdout(io.StringIO()):
+                result = CHECKIN.checkin_account(account, {}, planned)
+
+        self.assertEqual("已签到", result["status"])
+        self.assertEqual(("token", planned), status.call_args.args)
+        self.assertEqual("1111222233334444", account["deviceId"])
+
+
+class TraeCheckinDevicePlanTests(unittest.TestCase):
+    def test_shared_real_device_keeps_first_and_derives_rest(self):
+        accounts = [
+            {"uid": "a", "_realDid": "1111222233334444"},
+            {"uid": "b", "_realDid": "1111222233334444"},
+            {"uid": "c", "_realDid": "1111222233334444"},
+        ]
+        store = {}
+        with patch.object(CHECKIN, "save_checkin_devices") as save:
+            plan = CHECKIN.plan_checkin_devices(accounts, store)
+
+        self.assertEqual("1111222233334444", plan["a"])
+        self.assertEqual("1111222233334444", store["a"])
+        for key in ("b", "c"):
+            self.assertTrue(CHECKIN.is_valid_device_id(plan[key]))
+            self.assertEqual("111122223333", plan[key][:-4])
+            self.assertNotEqual("1111222233334444", plan[key])
+        self.assertEqual(3, len(set(plan.values())))
+        save.assert_called_once_with(store)
+
+        with patch.object(CHECKIN, "save_checkin_devices"):
+            again = CHECKIN.plan_checkin_devices(accounts, store)
+        self.assertEqual(plan, again)
+
+    def test_distinct_real_devices_are_used_as_is(self):
+        accounts = [
+            {"uid": "a", "_realDid": "1111222233334444"},
+            {"uid": "b", "_realDid": "5555666677778888"},
+        ]
+        store = {}
+        with patch.object(CHECKIN, "save_checkin_devices"):
+            plan = CHECKIN.plan_checkin_devices(accounts, store)
+        self.assertEqual("1111222233334444", plan["a"])
+        self.assertEqual("5555666677778888", plan["b"])
+
+    def test_rederive_uses_same_prefix_and_persists(self):
+        account = {"uid": "b", "name": "b"}
+        store = {"a": "1111222233334444", "b": "1111222233334444"}
+        with patch.object(CHECKIN, "load_checkin_devices", return_value=store), \
+                patch.object(CHECKIN, "save_checkin_devices") as save:
+            new_id = CHECKIN.rederive_checkin_device_id(account, "1111222233334444")
+
+        self.assertTrue(CHECKIN.is_valid_device_id(new_id))
+        self.assertEqual("111122223333", new_id[:-4])
+        self.assertNotEqual("1111222233334444", new_id)
+        self.assertEqual(new_id, store["b"])
+        save.assert_called_once_with(store)
 
 
 class TraeRewardCreditsTests(unittest.TestCase):

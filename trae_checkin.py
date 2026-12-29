@@ -12,9 +12,10 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
   • 链式续期   refreshToken 会轮换，脚本自动回写最新值，长期不失效
   • 多账号     TRAE_ACCOUNTS(JSON) / TRAE_REFRESH_TOKEN[_N] / 桌面端凭据 三种配法均可
   • 自动解密   直接读 Trae 客户端 storage.json，免抓包免手抄 token
-  • 设备分离   登录 / 续期继续使用客户端真实设备证明；签到每轮生成新的 16 位数字设备号
-  • 一轮全签   默认每轮把所有未签账号全签掉，签到、领取、回查复用本轮临时设备号
-  • 抗 9074    签到请求体为 `{}`，每轮新设备号避免长期复用同一设备指纹
+  • 设备分离   登录 / 续期继续使用客户端真实设备证明；签到复用账号已注册的真实设备号
+  • 多账号    共享同一真机号的后续账号自动使用同源衍生签到设备号（避开 9095）
+  • 一轮全签   默认每轮把所有未签账号全签掉，签到、领取、回查复用同一个签到设备号
+  • 抗 9074    签到请求体为 `{}`；9095 设备冲突时换同源衍生号重试一次
   • 失败让路   本轮没签成的交给下一轮 cron 补签，不硬轰、不拖其它账号下水
   • 积分余额   签到后用 entitlement 接口查真实余额，推送里直接给数字
   • 多路推送   企业微信群机器人 / PushPlus / Telegram，多账号结果一目了然
@@ -34,7 +35,7 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
   • cron 建议 00:23 起跑（避开 00:00~00:10 整点高峰），启动后再随机抖 0~20s
   • 实测 00:00~00:10 是全天最高峰（整点所有人一起签），cron 别用 0 分；
     本脚本启动后再随机抖 0~20s，避免同一定时任务的多个部署互相撞车
-  • 签到设备号只在单轮内复用，下一轮自动更换；续期设备证明不受影响
+  • 签到设备号跨轮稳定：真机号优先，同机多账号按同源衍生号（前缀不变、末 4 位变化）
 
 📦 环境变量
   TRAE_ACCOUNTS            多账号 JSON 数组（推荐），字段见下
@@ -43,7 +44,7 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
   TRAE_ACCESS_TOKEN        单账号 accessToken（可选）
   TRAE_ICUBE_AUTH          桌面端加密凭据串（可选，自动解密）
   TRAE_STORAGE_PATH        storage.json 路径（可选，自动读取并解密）
-  TRAE_DEVICE_ID[_N]       登录 / 续期设备证明用的设备号（签到会另用每轮临时 16 位号）
+  TRAE_DEVICE_ID[_N]       登录 / 续期设备证明用的设备号（签到复用真实设备号 / 同源衍生号）
   TRAE_BATCH               每轮签几个账号（可选，默认 all 一轮全签；设 1 按小时轮换）
   TRAE_JITTER              启动随机抖动（可选，默认开；设 0 关闭 0~20s 错峰等待）
   TRAE_COOLDOWN_MIN        平时 9074 冷却分钟数（可选，默认 55）
@@ -69,7 +70,7 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
     icubeAuth                  桌面端 storage.json 里的加密串（自动解密）
     storagePath                storage.json 路径（自动读取并解密）
     uid                        账号标识（用于缓存键与日志）
-    deviceId                   登录 / 续期设备号（可选；签到不使用此字段）
+    deviceId                   登录 / 续期设备号（可选；签到设备号由真实设备号推导）
     realDeviceId               客户端真实设备号（trae_get_token.py --accounts 自动带上）
     name                       备注（可选）
 
@@ -82,7 +83,7 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
      积分查询另用 trae_credit_monitor.py
 
 🎛 运行模式
-  一轮全签（默认）   不设 TRAE_BATCH，把所有未签账号一轮签完（每账号使用独立临时签到设备号）
+  一轮全签（默认）   不设 TRAE_BATCH，把所有未签账号一轮签完（每账号使用独立签到设备号）
   按小时轮签         TRAE_BATCH=1 每轮只签 1 个账号，按北京时间小时轮换
   手动指定           TRAE_ONLY=3 只签第 3 个；也可填 uid 或 name
   当日去重           已签成功的账号当天不再请求接口，重复触发定时任务不浪费额度
@@ -90,6 +91,9 @@ Trae AutoCheckin · Trae 每日自动签到（抗 9074 限流版）
 📌 特别说明
   • 签到接口使用账号已注册的真实设备号 x-device-id（device_id_for 选出的 acc['deviceId']）；
     状态、领取、回查必须用同一个号 —— 每轮随机号会被设备检查拒成 9074。
+  • 一台设备一天只能签一个账号（9095）：多账号共享同一真机号时，第一个账号用真机号，
+    其余账号用同源衍生号（前缀不变、末 4 位按稳定种子变化）并持久化；命中 9095 时
+    自动换同源衍生号重试一次。
   • refreshToken 是轮换链：每次续期都会产生新值，脚本会写回缓存与账号文件，
     请勿在多处同时使用同一账号，否则会互相使对方 token 失效。
   • 只有"refreshToken 也续期失败"才算硬失败；限流等软失败会照常推送结果。
@@ -231,8 +235,10 @@ AUTH_FAIL_CODES = (1001, 1002, 401, 403)    # 未认证 / token 失效 / 鉴权�
 RATE_HTTP_CODES = (429, 500, 502, 503, 504)
 RATE_CODE = 9074                            # 参与用户太多（排队限流，可重试）
 REQ_BODY = '{}'
-# 9004 / 9095 都表示「本设备今日已签到」，不是失败。
-ALREADY_CODES = (9004, 9095)
+# 9004：本账号今日已签到；9095：本设备今日已签到（一台设备一天只能签一个账号）。
+# 9095 在多账号共用同一真机号时代表「设备号已被别的账号占用」，不能直接当已签到。
+ALREADY_CODES = (9004,)
+DEVICE_CONFLICT_CODE = 9095
 QYWX_URL = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key='
 PUSHPLUS_URL = 'https://www.pushplus.plus/send'
 
@@ -245,6 +251,7 @@ TG_API_URL = 'https://api.telegram.org/bot%s/sendMessage'
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEVICE_ID_FILE = os.path.join(HERE, '.trae_device_ids.json')
+CHECKIN_DEVICE_FILE = os.path.join(HERE, '.trae_checkin_device_ids.json')
 STATE_FILE = os.path.join(HERE, '.trae_checkin_state.json')
 # 刷新后的 token 缓存：Trae 每次续期都会轮换 refreshToken，青龙里
 # TRAE_ACCOUNTS 是静态的，必须靠本文件记住最新的 token 对，否则会越刷越失效。
@@ -1006,6 +1013,90 @@ def device_id_for(acc, manual=''):
     return new_id
 
 
+# ── 多账号签到设备号：同一台设备一天只能签一个账号（9095）──
+def load_checkin_devices():
+    try:
+        with open(CHECKIN_DEVICE_FILE, 'r', encoding='utf-8') as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_checkin_devices(devices):
+    try:
+        with open(CHECKIN_DEVICE_FILE, 'w', encoding='utf-8') as fh:
+            json.dump(devices, fh, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print('⚠️  [设备号] 签到设备号持久化失败: %s' % e)
+
+
+def derive_checkin_device_id(base, seed, used=()):
+    """同源衍生签到设备号：前缀不变，末 4 位按稳定种子递增。
+
+    上游只认客户端注册过的号段（随机 16 位号会被拒成 9074），但同一台设备
+    一天只能签一个账号（9095），所以共享同一真机号的其它账号要衍生一个号。
+    已有实测：真机号 + 同源衍生号可在同机同日各自签到成功。"""
+    used = set(str(x).strip() for x in (used or ()) if str(x).strip())
+    base = str(base or '').strip()
+    if is_valid_device_id(base) and base[-4:].isdigit():
+        head, tail = base[:-4], int(base[-4:])
+        start = int(hashlib.sha256(str(seed).encode('utf-8')).hexdigest()[:8], 16) % 9999
+        for step in range(1, 10000):
+            cand = '%s%04d' % (head, (tail + start + step) % 10000)
+            if is_valid_device_id(cand) and cand != base and cand not in used:
+                return cand
+    for step in range(1, 100):
+        cand = stable_device_id('%s|%s|%d' % (seed, base, step))
+        if cand not in used and cand != base:
+            return cand
+    return stable_device_id('%s|%s' % (seed, base))
+
+
+def plan_checkin_devices(accounts, store=None):
+    """给所有账号规划签到设备号并持久化。
+
+    - 已保存过合法号的账号沿用（跨轮稳定，不能每轮换号）；
+    - 第一个占用某真机号的账号继续用真机号；
+    - 共享同一真机号的其它账号用同源衍生号，避开 9095「一台设备一天只能签一个账号」。
+    """
+    store = load_checkin_devices() if store is None else store
+    plan, used, pending = {}, set(), []
+    for acc in accounts:
+        key = _acct_key(acc)
+        saved = str(store.get(key) or '').strip()
+        if is_valid_device_id(saved) and saved not in used:
+            plan[key] = saved
+            used.add(saved)
+        else:
+            pending.append(acc)
+    for acc in pending:
+        key = _acct_key(acc)
+        base = device_id_for(acc, acc.get('deviceId', ''))
+        if is_valid_device_id(base) and base not in used:
+            dev = base
+        else:
+            dev = derive_checkin_device_id(base, key, used)
+        plan[key] = dev
+        used.add(dev)
+        store[key] = dev
+    save_checkin_devices(store)
+    return plan
+
+
+def rederive_checkin_device_id(acc, current):
+    """命中 9095（设备今日已被别的账号占用）后换一个同源衍生号并持久化。"""
+    key = _acct_key(acc)
+    store = load_checkin_devices()
+    used = set(str(v).strip() for k, v in store.items()
+               if k != key and str(v).strip())
+    used.add(str(current or '').strip())
+    new_id = derive_checkin_device_id(current, key + '|' + str(current), used)
+    store[key] = new_id
+    save_checkin_devices(store)
+    return new_id
+
+
 # ══════════════════ 账号读取 ══════════════════
 def parse_hours(spec):
     """把 '0' / '0,23' / '0-1' 解析成小时集合，解析不了就返回空集合。"""
@@ -1241,7 +1332,8 @@ def is_rate(code, status):
 
 def claim_with_retry(acc, cache, device_id=None):
     """每账号本轮只发一次 claim；仅鉴权失败时允许刷新 token 后重发一次。
-    9074 立即收工，由下一轮新的临时设备号补签。"""
+    9074 立即收工，按账号冷却到下一轮补签；9095（设备今日已被别的账号占用）
+    由调用方换一个同源衍生号再试一次。"""
     status, code, msg, points = claim(
         acc['accessToken'], device_id or acc.get('deviceId'))
     if code == 0:
@@ -1373,7 +1465,7 @@ def push(title, text):
 
 
 # ══════════════════ 单个账号处理 ══════════════════
-def checkin_account(acc, cache):
+def checkin_account(acc, cache, checkin_device_id=None):
     name = acc.get('_name') or acc.get('name') or acc.get('uid') or '(未知)'
     result = {'name': name, 'uid': acc.get('uid', '-'), 'icon': '✅',
               'status': '失败', 'credits': '-', 'detail': '', '_claimed': False}
@@ -1386,10 +1478,12 @@ def checkin_account(acc, cache):
             return result
 
     acc['deviceId'] = device_id_for(acc, acc.get('deviceId', ''))
-    # 与官方客户端 / dsh-connect-plus 插件一致：status / claim / 回查复用账号已注册的
-    # 真实设备号（device_id_for 已按 _realDid > 手动 deviceId > 持久化 > 稳定兜底 选好）。
+    # 与官方客户端一致：status / claim / 回查复用同一个设备号。
+    # 多账号共享同一真机号时，plan_checkin_devices 会给后续账号一个同源衍生号
+    # （一台设备一天只能签一个账号，撞号会报 9095）；单账号 / 未传时退回真实设备号。
     # 每轮随机设备号会被上游设备检查拒成 9074（见 #8 / #20）。
-    checkin_device_id = acc['deviceId']
+    if not is_valid_device_id(checkin_device_id):
+        checkin_device_id = acc['deviceId']
     print('📱 [签到设备号] %s: %s' % (name, checkin_device_id))
     log_head('📡 %s 签到状态查询' % name)
 
@@ -1441,6 +1535,13 @@ def checkin_account(acc, cache):
 
     result['_claimed'] = True          # 只有真正发过 claim 才需要账号间错峰
     ok, code, msg, gained = claim_with_retry(acc, cache, checkin_device_id)
+    if code == DEVICE_CONFLICT_CODE:
+        # 9095：本设备今日已签到（一台设备一天只能签一个账号）→ 同源衍生号重试一次，
+        # 只换一次号，避免在同一轮反复戳接口。
+        new_device_id = rederive_checkin_device_id(acc, checkin_device_id)
+        print('🔄 [设备号] 9095 设备今日已被占用，切换同源衍生号 %s 重试一次' % new_device_id)
+        checkin_device_id = new_device_id
+        ok, code, msg, gained = claim_with_retry(acc, cache, checkin_device_id)
     if code == RATE_CODE:
         set_cooldown(_acct_key(acc), cooldown_minutes())
     if ok:
@@ -1479,6 +1580,12 @@ def checkin_account(acc, cache):
         result['credits'] = credits
         result['detail'] = '今日已签到(%s)' % code
         print('☑️  [结果] 今日已签到')
+    elif code == DEVICE_CONFLICT_CODE:
+        result['icon'] = '⏳'
+        result['status'] = '待重试'
+        result['detail'] = ('本设备今日已签到(9095)：换同源衍生号重试仍冲突，'
+                            '下轮自动补签')
+        print('⏳ [结果] 设备号冲突(9095)，下轮自动补签')
     elif code == RATE_CODE:
         result['icon'] = '⏳'
         result['status'] = '待重试'
@@ -1511,6 +1618,8 @@ def main():
     accounts = load_accounts()
     cache = load_cache()
     log_title(len(accounts))
+    # 多账号共享同一真机号时，后续账号用同源衍生签到设备号（避开 9095），并跨轮持久化
+    device_plan = plan_checkin_devices(accounts) if accounts else {}
 
     results, pending = [], []
     state = load_state()
@@ -1554,7 +1663,7 @@ def main():
             print('\n⏳ [间隔] 等待 %d 秒后处理下一个账号...' % gap)
             time.sleep(gap)
         try:
-            r = checkin_account(acc, cache)
+            r = checkin_account(acc, cache, device_plan.get(_acct_key(acc)))
             if r['status'] == '待重试':
                 # 实测 9074 是按账号/时间片的容量门，与出口 IP 无关，
                 # 所以不再"连坐"：失败的记冷却，后面的账号继续签。

@@ -6,6 +6,8 @@ trae_token_cache.json
 trae_checkin_state.json
 .trae_device_ids.json
 trae_device_ids.json
+.trae_checkin_device_ids.json
+trae_checkin_device_ids.json
 .trae_token.json
 trae_token.json
 trae_sms_accounts.json

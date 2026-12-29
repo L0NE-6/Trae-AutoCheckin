@@ -6,13 +6,13 @@
 
 **Trae 每日自动签到与积分监控 · 零依赖 · 多账号 · 企业微信 / PushPlus / Telegram 推送**
 
-> 当前版本：**v1.2.5**（2026-12-27） · 认证方式：refreshToken / accessToken / 设备证明
+> 当前版本：**v1.2.6**（2026-12-29） · 认证方式：refreshToken / accessToken / 设备证明
 
 **[简体中文](README.md)** · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
 9074 冷却 · Token 轮换 · 多账号 · 积分监控 · 配置生成器 · 青龙 · Actions
 
-<img src="https://img.shields.io/badge/Version-v1.2.5-2ea44f?style=for-the-badge&logo=github" alt="Version v1.2.5" />
+<img src="https://img.shields.io/badge/Version-v1.2.6-2ea44f?style=for-the-badge&logo=github" alt="Version v1.2.6" />
 <img src="https://img.shields.io/github/stars/L0NE-6/Trae-AutoCheckin?style=for-the-badge&label=Stars&color=FFC75F&logo=github" alt="Stars" />
 <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8+" />
 <img src="https://img.shields.io/badge/Qinglong-ready-4EAA25?style=for-the-badge" alt="Qinglong" />
@@ -52,12 +52,12 @@
 
 | 维度 | 说明 |
 | :--- | :--- |
-| **做什么** | 多账号 Trae 每日签到、账号真实设备号、9074 冷却、Token 续期、积分只读监控，以及企业微信 / PushPlus / Telegram 推送。 |
+| **做什么** | 多账号 Trae 每日签到、账号真实设备号（同机多账号同源衍生签到号）、9074 冷却、Token 续期、积分只读监控，以及企业微信 / PushPlus / Telegram 推送。 |
 | **输入** | 推荐 `TRAE_ACCOUNTS`；新版续期还需要设备 ECDSA 密钥与设备号。 |
 | **输出** | 分账号签到结果、积分余额/用量、Token 轮换缓存和可选多渠道推送。 |
 | **部署** | 青龙面板、本地定时任务、GitHub Actions。 |
 | **依赖** | 纯 Python 标准库，无需安装第三方包。 |
-| **成功判据** | `9004` / `9095` 均按今日已签处理；领取后可按配置回读确认。 |
+| **成功判据** | `9004` 按今日已签处理；`9095`（本设备今日已签到）换同源衍生号重试一次，仍冲突转待重试；领取后可按配置回读确认。 |
 
 ---
 
@@ -88,9 +88,11 @@
 
 脚本从 Trae 客户端登录态或 `TRAE_ACCOUNTS` 读取账号，使用 refresh token 换取 access token，提交签到 claim，再读取 entitlement 余额。
 
-### 9074 与回读
+### 9074、9095 与回读
 
-每账号每轮最多提交一次 claim，命中 `9074` 或 `429/5xx` 时只给当前账号记冷却。签到后用 entitlement 接口回读真实积分余额。
+每账号每轮最多提交一次 claim，命中 `9074` 或 `429/5xx` 时只给当前账号记冷却。
+
+一台设备一天只能签一个账号（`9095`）：多个账号共享同一真机号时，第一个账号用真机号，其余账号使用**同源衍生号**（前缀不变、末 4 位按稳定种子变化）并持久化；命中 `9095` 时自动换一个同源衍生号重试一次。签到后用 entitlement 接口回读真实积分余额。
 
 ### 🧠 工作原理
 
@@ -125,7 +127,8 @@
                       🎉 签到成功       ⏳ 待重试（9074 冷却，下轮自动补签）
 ```
 
-> ✅ claim 返回 `code=9004` 或 `code=9095` 时，都表示本设备今日已签到，直接记为「已签到」，不会计入失败。
+> ✅ claim 返回 `code=9004` 时表示本账号今日已签到，直接记为「已签到」。
+> 🔄 claim 返回 `code=9095` 时表示本设备今日已签到（一台设备一天只能签一个账号）：脚本会换一个同源衍生设备号重试一次；重试仍冲突则记为「待重试」，交给下一轮补签。
 
 > 💡 **关于 refreshToken**
 > Trae 的 `refreshToken` 是**轮换链**：每次续期都会产生一个新值，旧值随即失效。
@@ -205,7 +208,7 @@ python trae_get_token.py --export-keys
 | :--- | :--- |
 | `TRAE_DEVICE_KEY_PEM` | 设备 ECDSA 私钥（PEM，换行已写成 `\n`，整行复制即可） |
 | `TRAE_DEVICE_PUB_PEM` | 设备 ECDSA 公钥（同上） |
-| `TRAE_DEVICE_ID` | 登录 / 续期 / 签到共用的设备号（优先用 `realDeviceId` 真实注册设备号） |
+| `TRAE_DEVICE_ID` | 登录 / 续期设备号；签到优先用 `realDeviceId` 真实注册设备号，同机多账号自动同源衍生 |
 | `TRAE_MACHINE_ID` | 设备 machineId（建议一起填） |
 
 > 💡 同机多账号共用同一套设备密钥（和桌面端行为一致），不用每个账号一份。
@@ -276,7 +279,7 @@ TRAE_ACCOUNT_DIR="/your/accounts/dir" python trae_get_token.py --accounts
 | `accessToken` | ➖ | 有就直接用，省一次续期；没有脚本自动换 |
 | `uid` | ➖ | 账号标识，用于日志和缓存键；不填会用 `name` 或序号 |
 | `name` | ➖ | 备注名，只影响日志显示 |
-| `deviceId` | ➖ | 登录 / 续期设备号；签到每轮自动生成独立临时号 |
+| `deviceId` | ➖ | 登录 / 续期设备号；签到设备号由真实设备号推导（同机多账号同源衍生并持久化） |
 | `icubeAuth` | ➖ | 桌面端加密凭据串（自动解密，需 cryptography），可替代 refreshToken |
 | `storagePath` | ➖ | 直接给 `storage.json` 路径，脚本自己解密取 token |
 
@@ -434,12 +437,14 @@ python trae_get_token.py
 <details>
 <summary><b>9074 到底是什么？</b></summary>
 
-9074 按服务端时间窗口限流处理。当前脚本每轮为签到生成新的 16 位数字设备号，并在同一轮的状态、领取、回查中复用；命中 9074 后按账号冷却，不连续轰炸接口。
+9074 按服务端时间窗口限流处理。签到复用账号已注册的真实设备号（随机 16 位号会被设备检查拒成 9074），状态、领取、回查使用同一个 `x-device-id`；命中 9074 后按账号冷却，不连续轰炸接口。
+
+9095 表示「本设备今日已签到」——一台设备一天只能签一个账号。多个账号共享同一真机号时，第一个账号用真机号，其余账号使用同源衍生号（前缀不变、末 4 位按稳定种子变化）并持久化；命中 9095 时自动换同源衍生号重试一次。
 </details>
 
-> 💡 签到请求体固定为 `{}`，状态、领取、回查使用同一个临时 `x-device-id`。下一轮会重新生成，避免长期复用同一设备指纹。
+> 💡 签到请求体固定为 `{}`，状态、领取、回查使用同一个 `x-device-id`（真机号或同源衍生号）。
 
-> ⚠️ 登录和续期仍使用账号绑定的真实设备证明；临时签到设备号不能替代设备私钥、`realDeviceId` 或 `machineId`。
+> ⚠️ 登录和续期仍使用账号绑定的真实设备证明；签到设备号不能替代设备私钥、`realDeviceId` 或 `machineId`。
 
 <details>
 <summary><b>为什么有两个脚本？</b></summary>
@@ -475,7 +480,7 @@ python trae_get_token.py
 | `TRAE_ICUBE_AUTH` | ➖ | 桌面端加密凭据串，脚本自动解密（需 cryptography） |
 | `TRAE_STORAGE_PATH` | ➖ | 直接指向客户端 `storage.json`，自动解密取 token |
 | `TRAE_UID[_N]` | ➖ | 账号标识，仅用于日志与缓存键 |
-| `TRAE_DEVICE_ID[_N]` | ➖ | 登录 / 续期设备号；签到不复用此值 |
+| `TRAE_DEVICE_ID[_N]` | ➖ | 登录 / 续期设备号；签到优先用真实设备号，同机多账号同源衍生 |
 | `TRAE_TOKEN_CACHE` | ➖ | token 缓存路径，默认 `/ql/data/config/` 或脚本同目录 |
 | `TRAE_ACCOUNT_DIR` | ➖ | 账号 JSON（`trae-<uid>.json`）所在目录：读取与回写都用它 |
 | `TRAE_ONLY` | ➖ | 只跑指定账号：序号(从 1 起) / `uid` / `name` |
@@ -509,12 +514,12 @@ python trae_get_token.py
 
 | 模式 | 配置 | 行为 |
 | :--- | :--- | :--- |
-| **全量签到**（默认） | 不设 `TRAE_ONLY` | 一轮把所有未签账号全签掉，每账号使用独立临时签到设备号 |
+| **全量签到**（默认） | 不设 `TRAE_ONLY` | 一轮把所有未签账号全签掉，每账号使用独立签到设备号（同机多账号同源衍生） |
 | **指定账号** | `TRAE_ONLY=3` | 只跑第 3 个账号，其余跳过 |
 | **按 uid 筛选** | `TRAE_ONLY=113185...` | 只跑匹配 uid 的账号 |
 
 > 💡 配合青龙定时 `*/30 * * * *`，加上当日状态文件自动跳过已签账号，
-> 9074 的账号会冷却，下一轮自动补签（复用账号真实设备号）。
+> 9074 的账号会冷却，下一轮自动补签；9095 设备冲突会换同源衍生号重试一次。
 
 ---
 
@@ -549,7 +554,7 @@ python -m unittest discover -s tests -v
 python -m py_compile trae_checkin.py trae_credit_monitor.py trae_get_token.py trae_sms_login.py
 ```
 
-测试覆盖 9074 冷却、Token 轮换、配置生成器与签到回归。
+测试覆盖 9074 冷却、9095 设备冲突换号重试、多账号同源衍生设备号、Token 轮换、配置生成器与签到回归。
 
 ---
 
@@ -557,7 +562,7 @@ python -m py_compile trae_checkin.py trae_credit_monitor.py trae_get_token.py tr
 ## 🧱 设计原则
 
 - 零依赖主脚本，配置生成器用于本地凭据整理。
-- 每账号独立临时签到设备号，登录与续期继续使用真实设备证明。
+- 签到复用真实设备号；同机多账号使用同源衍生号并持久化，登录与续期继续使用真实设备证明。
 - 9074 按账号冷却，不连坐其他账号。
 - 当日成功写入状态文件，后续运行零请求。
 
@@ -571,9 +576,9 @@ python -m py_compile trae_checkin.py trae_credit_monitor.py trae_get_token.py tr
 - 🔁 **产品线回退** — 续期自动在 IDE（Trae CN）/ SOLO（TRAE SOLO CN）两套钥匙间回退，两类客户端提取的 token 都能续
 - 👥 **多账号** — 支持任意数量账号，环境变量即可配置
 - 📅 **当日跳过** — 已签成功的账号后续运行零请求，不重复消耗
-- ✅ **9004 / 9095 同日已签** — 两个业务码都按「今日已签到」处理，不再误报失败
+- ✅ **9004 今日已签 / 9095 设备冲突** — 9004 记已签到；9095 换同源衍生号重试一次，仍冲突转待重试
 - 🧮 **签到积分不叠加** — 展示值优先取正的 `credits`；否则取正的 `extra_credits`，两者绝不相加
-- 📱 **设备分离** — 登录 / 续期使用真实设备证明，签到每轮新建 16 位数字设备号
+- 📱 **设备分离** — 登录 / 续期使用真实设备证明；签到复用真实设备号，同机多账号同源衍生（避开 9095）
 - 📦 **积分包到期** — 积分监控可读取积分包额度/用量，跳过耗尽包并提示最早到期包
 - 📤 **多渠道推送** — 签到 / 积分结果推送到企业微信、PushPlus 或 Telegram
 - 🌐 **网页登录** — 真浏览器走官网 OAuth 拿 Token，验证码/滑块都在浏览器里完成
@@ -597,11 +602,11 @@ python -m py_compile trae_checkin.py trae_credit_monitor.py trae_get_token.py tr
 
 ```text
 Trae-AutoCheckin/
-├── trae_checkin.py             # 🎯 多账号签到（主脚本，每轮临时设备号）
+├── trae_checkin.py             # 🎯 多账号签到（主脚本，真实设备号 + 同源衍生）
 ├── trae_credit_monitor.py      # 📊 积分只读监控
 ├── trae_sms_login.py           # 🌐 网页 OAuth 登录换 Token（真浏览器流程）
 ├── trae_get_token.py           # 🔑 refreshToken 提取 + --accounts 一键生成 TRAE_ACCOUNTS
-├── tests/                      # 🧪 离线回归测试（9004/9095、积分包解析）
+├── tests/                      # 🧪 离线回归测试（9004/9095 设备冲突、积分包解析）
 ├── assets/donate/              # ☕ 投喂收款码（支付宝 / 微信）
 ├── .gitignore                  # 🚫 运行时缓存与账号文件永不入库
 ├── LICENSE                     # 📄 MITNC-1.0 (MIT + NO CLAUDE)
@@ -615,7 +620,7 @@ Trae-AutoCheckin/
 <a id="release"></a>
 ## 📦 版本与发布
 
-当前标签为 `v1.2.5`。发布时同步主脚本、积分监控、登录工具、配置生成器、测试与 README。
+当前标签为 `v1.2.6`。发布时同步主脚本、积分监控、登录工具、配置生成器、测试与 README。
 
 ---
 
